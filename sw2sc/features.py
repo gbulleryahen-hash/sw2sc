@@ -738,6 +738,7 @@ def read(sw) -> list[Feature] | None:
         for fr in STANDARD_PLANES:
             first.sketch.add_plane((fr, (0.0, 0.0, 0.0)), "no plane reference: a standard plane tried")
     out = _place_holes(out)
+    out = _own_sketches(out, kw)
     # NOTE: the saved solid is used ONLY by the rebuild check (verify), never to source feature
     # geometry here. The former solid-evidence passes (_correct_repeated_sketches, _edge_lines,
     # _hole_planes, _hole_point_axes, _final_planes, _ribs, _absorb_surface_inputs) reconstructed
@@ -983,6 +984,33 @@ def _hole_params(b: bytes, s: int, e: int) -> dict:
     major = out.pop("thread_major", None)
     if "diameter" not in out and major is not None:
         out["diameter"] = major
+    return out
+
+
+def _own_sketches(out: list, kw: str) -> list:
+    """An extrude or revolve whose KeyWords entry lists its sketch (`DissectableChildren`, the
+    ids of the features it consumes) uses that sketch, placed just before it. A SolidWorks 98
+    part resaved since (a user's part from an issue) writes its simple holes (`Perçage1`,
+    moICE_c) before their sketch, so the last sketch before such a hole is another feature's."""
+    names, kids = {}, {}
+    for m in re.finditer(r"<\w+ ([^>]*)>", kw):
+        a = dict(re.findall(r'(\w+)="([^"]*)"', m.group(1)))
+        name = html.unescape(a.get("Name", ""))
+        if a.get("id", "").isdigit():
+            names[int(a["id"])] = name
+        if a.get("DissectableChildren"):
+            kids[name] = [int(c) for c in a["DissectableChildren"].split() if c.isdigit()]
+    out = list(out)
+    for f in [x for x in out if x.kind in ("boss", "cut", "revolve", "revcut")]:
+        consumed = {names.get(c) for c in kids.get(f.name, [])}
+        own = [g for g in out if g.kind == "sketch" and g.name in consumed]
+        if len(own) != 1 or own[0].name == f.profile:
+            continue
+        f.profile = own[0].name
+        i, j = out.index(f), out.index(own[0])
+        if j > i:
+            out.pop(j)
+            out.insert(i, own[0])
     return out
 
 

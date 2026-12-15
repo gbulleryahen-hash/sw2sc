@@ -1254,6 +1254,7 @@ pub fn read(sw: &SwFile) -> Option<Vec<Feature>> {
         }
     }
     let mut out = place_holes(out);
+    out = own_sketches(out, &kw);
     // NOTE: the saved solid is used ONLY by the rebuild check, never to source feature geometry
     // here. The former solid-evidence passes reconstructed fillet/draft/hole/rib/surface geometry
     // from the answer; they are no longer called, and the features that needed them are TBD until
@@ -2168,6 +2169,48 @@ fn shared_sketches(out: &mut Vec<Feature>) {
         let feature_index = out.iter().position(|f| f.name == feature_name && f.offset == feature_offset).unwrap();
         out.insert(feature_index, sketch);
     }
+}
+
+/// An extrude or revolve whose KeyWords entry lists its sketch (`DissectableChildren`, the ids
+/// of the features it consumes) uses that sketch, placed just before it. A SolidWorks 98 part
+/// resaved since writes its simple holes (moICE_c) before their sketch, so the last sketch
+/// before such a hole is another feature's. Python `_own_sketches`.
+fn own_sketches(mut out: Vec<Feature>, kw: &str) -> Vec<Feature> {
+    static ELEMENT: OnceLock<Regex> = OnceLock::new();
+    static ATTR: OnceLock<Regex> = OnceLock::new();
+    let element = ELEMENT.get_or_init(|| Regex::new(r"<\w+ ([^>]*)>").unwrap());
+    let attr = ATTR.get_or_init(|| Regex::new(r#"(\w+)="([^"]*)""#).unwrap());
+    let (mut names, mut kids): (HashMap<i64, String>, HashMap<String, Vec<i64>>) = (HashMap::new(), HashMap::new());
+    for m in element.captures_iter(kw) {
+        let a: HashMap<&str, &str> = attr.captures_iter(&m[1]).map(|c| (c.get(1).unwrap().as_str(), c.get(2).unwrap().as_str())).collect();
+        let name = unescape(a.get("Name").copied().unwrap_or(""));
+        if let Some(id) = a.get("id").and_then(|s| s.parse::<i64>().ok()) {
+            names.insert(id, name.clone());
+        }
+        if let Some(ch) = a.get("DissectableChildren").filter(|s| !s.is_empty()) {
+            kids.insert(name, ch.split_whitespace().filter_map(|c| c.parse::<i64>().ok()).collect());
+        }
+    }
+    let users: Vec<(String, usize)> = out
+        .iter()
+        .filter(|x| ["boss", "cut", "revolve", "revcut"].contains(&x.kind.as_str()))
+        .map(|x| (x.name.clone(), x.offset))
+        .collect();
+    for (name, off) in users {
+        let consumed: HashSet<&str> = kids.get(&name).map(|ids| ids.iter().filter_map(|c| names.get(c).map(String::as_str)).collect()).unwrap_or_default();
+        let own: Vec<usize> = out.iter().enumerate().filter(|(_, g)| g.kind == "sketch" && consumed.contains(g.name.as_str())).map(|(j, _)| j).collect();
+        let Some(i) = out.iter().position(|x| x.name == name && x.offset == off) else { continue };
+        if own.len() != 1 || out[i].profile.as_deref() == Some(out[own[0]].name.as_str()) {
+            continue;
+        }
+        let j = own[0];
+        out[i].profile = Some(out[j].name.clone());
+        if j > i {
+            let sk = out.remove(j);
+            out.insert(i, sk);
+        }
+    }
+    out
 }
 
 fn place_holes(mut out: Vec<Feature>) -> Vec<Feature> {
