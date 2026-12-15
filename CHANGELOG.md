@@ -5,6 +5,19 @@ Each release has a survey log in `logs/survey-<version>.md`.
 
 ## [Unreleased]
 
+### Added
+- A part rebuilt from its feature tree keeps its colours (F-014): the saved body's colour and
+  each coloured face's are written as the design's appearances, a face found again by a point
+  inside the saved face (stepped in from the middle of its longest edge, left of the fin, back
+  onto the surface). Only for one body rebuilt as one body. Python and Rust.
+- Extrude Direction 2, blind: a second length parameter agreeing with KeyWords D2 is written as
+  `extent.distance2` (parameter D2). Python and Rust.
+
+### Fixed
+- The plugin's reader decodes `moBoss_c` as a boss, as the Python reader has since 0.19.0.
+- A thin cut (`moICE_c` with Thin Feature) keeps its wall: KeyWords D5 decides, not the name,
+  which is localised (French "Mince"). Python and Rust.
+
 ## [0.19.0] - 2026-12-12
 
 ### Investigated
