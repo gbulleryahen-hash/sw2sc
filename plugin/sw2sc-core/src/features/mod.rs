@@ -276,6 +276,8 @@ pub struct Feature {
     pub cls: String,
     pub sketch: Option<Sketch>,
     pub depth_mm: Option<f64>,
+    /// An extrude's Direction 2 blind depth (the other way from the first).
+    pub depth2_mm: Option<f64>,
     /// Name of the sketch an extrude uses.
     pub profile: Option<String>,
     /// Contours this feature uses, confirmed by its saved faces.

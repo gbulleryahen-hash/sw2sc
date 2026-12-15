@@ -1270,11 +1270,14 @@ def extrude_feature(f: Feature, fid: int, sketch_id: int, direction: str, operat
                 "operation": operation, "profiles": prof,
                 "extent": {"convention": "total_distance", "direction": direction, "distance": distance, "to": list(to)},
                 **({"body_names": [f.name]} if operation == "new_body" else {})}
+    extent = ({"convention": "total_distance", "direction": direction, "distance": "0", "through_all": True}
+              if f.through_all else
+              {"convention": "total_distance", "direction": direction, "distance": repr(round(f.depth_mm, 9))})
+    if f.depth2_mm and not f.through_all and direction != "symmetric":
+        # Direction 2, blind: SolidCraft's two-sided extrude, `distance2` the other way from the first
+        extent["distance2"] = repr(round(f.depth2_mm, 9))
     return {"id": fid, "name": f.name, "type": "extrude", "sketch": sketch_id, "suppressed": False,
-            "operation": operation, "profiles": prof,
-            "extent": ({"convention": "total_distance", "direction": direction, "distance": "0", "through_all": True}
-                       if f.through_all else
-                       {"convention": "total_distance", "direction": direction, "distance": repr(round(f.depth_mm, 9))}),
+            "operation": operation, "profiles": prof, "extent": extent,
             **({"body_names": [f.name]} if operation == "new_body" else {})}
 
 
@@ -1802,6 +1805,10 @@ def design_tail(name: str, feats: list[Feature], out: list, nid: int) -> dict:
             pname = param_name(g["name"], "D1")
             params.append({"name": pname, "expr": ext["distance"], "model": True, "unit": "mm"})
             ext["distance"] = pname
+        if ext and ext.get("distance2") is not None:   # Direction 2's depth: D2@<feature>
+            pname = param_name(g["name"], "D2")
+            params.append({"name": pname, "expr": ext["distance2"], "model": True, "unit": "mm"})
+            ext["distance2"] = pname
     params += [{"name": param_name(f.name, "D2"), "expr": repr(round(f.depth_mm, 9)), "model": True, "unit": "mm"}
                for f in feats if f.kind == "sheetbase" and f.name in written]
     d = {"format": "solidcraft/55", "name": name, "units": "mm", "params": params, "features": out, "next_id": nid}

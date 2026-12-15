@@ -1962,6 +1962,21 @@ def _depth(b: bytes, recs: list, k: int, end: int) -> float | None:
     return None
 
 
+def _depth2(b: bytes, recs: list, k: int, end: int) -> float | None:
+    """An extrude's Direction 2 depth: the value of its second length parameter (the first is
+    `_depth`'s), or None when it has only one."""
+    seen = 0
+    for r in recs[k + 1:]:
+        if r.offset >= end:
+            break
+        if r.cls == "moLengthParameter_c":
+            seen += 1
+            if seen == 2:
+                v = _param_value(b, _data_start(b, r))
+                return v if v is not None and 1e-7 < abs(v) < 100 else None
+    return None
+
+
 def _end_type(b: bytes, recs: list, k: int, end: int) -> int | None:
     """An extrude's `moEndSpec_c` type: the u32 sixteen bytes into the object. The fixed object
     prefix and small enum reject drifted records that only carry the estimated class tag."""

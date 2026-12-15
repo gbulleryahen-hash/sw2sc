@@ -204,6 +204,7 @@ class Feature:
     cls: str
     sketch: Sketch | None = None
     depth_mm: float | None = None
+    depth2_mm: float | None = None  # an extrude's Direction 2 blind depth (the other way from the first)
     profile: str | None = None   # name of the sketch an extrude uses
     selected_loops: list | None = None  # contours this feature uses, confirmed by its saved faces
     reason: str = ""
@@ -413,11 +414,24 @@ def read(sw) -> list[Feature] | None:
                 f.through_all = True
                 f.mid_plane = True
                 f.depth_mm = None
-            # a thin extrude kept under the plain class (older files): KeyWords gives its wall as D5
+            # a thin extrude kept under the plain class: KeyWords gives its wall as D5. Older files
+            # keep thin bosses so; a thin cut is kept so in current ones too (a cut-extrude with
+            # Thin Feature on is moICE_c, its KeyWords element D1 the depth and D5 the wall, with
+            # no Type attribute). D5 decides, not the name: names are localised ("Enlèv. de
+            # mat.-Extru.-Mince1" in French), and no plain extrude of the bench parts has a D5.
             m = re.search(r'<Extrusion ([^>]*Name="%s"[^>/]*)>(.*?)</Extrusion>' % re.escape(html.escape(nm)), kw, re.S)
             d5 = re.search(r'<Dimension Name="D5">([^<]*)</Dimension>', m.group(2)) if m else None
-            if d5 and ("Thin" in nm or "Thin" in m.group(1)):
+            if d5:
                 f.thin_mm = _kw_length(d5.group(1), b, r.offset, end, unit)
+            # Direction 2, blind: a second length parameter after the first (bench part T06, a
+            # 10 mm / 4 mm boss: moLengthParameter_c 0.01 then 0.004, KeyWords D1 10 and D2 4).
+            # Both must agree; a D2 alone (or a second parameter alone) is left unread.
+            d2 = re.search(r'<Dimension Name="D2">([^<]*)</Dimension>', m.group(2)) if m else None
+            if d2 and f.depth_mm and not f.mid_plane and not f.thin_mm:
+                kw2 = _kw_length(d2.group(1), b, r.offset, end, unit)
+                rec2 = _depth2(b, recs, k, end)
+                if kw2 and rec2 is not None and abs(rec2 * 1000 - kw2) <= 1e-6 * max(1.0, kw2):
+                    f.depth2_mm = rec2 * 1000
         elif r.cls in (REVOLVE, REVCUT):
             f = Feature("revolve" if r.cls == REVOLVE else "revcut", nm, r.offset, r.cls,
                         profile=last_sketch.name if last_sketch else None)
@@ -1070,7 +1084,7 @@ from .solidevidence import (_absorb_surface_inputs, _cut_sheet, _ribs, _rib_from
 
 # the sketch readers live in sketchread.py; imported here, after this module is defined, so
 # sketchread.py can import the classes and helpers above without a cycle
-from .sketchread import (_BOSS_TYPES, _CUT_TYPES, _DIM_CLASSES, _FACE_REF, _GROUP_HEAD, _HANDLE, _KW_TYPES, _ORIGIN_NAMES, _REL_HEAD, _RESULT, _SEGMENT, _UNITS, _alternative_centres, _attachment_lines, _centres_from_relations, _chain_points, _class_tags, _curves_from_records, _depth, _dimension_handles, _dimensioned_circles, _edge_groups, _edge_refs, _end_type, _entities, _fid, _handle_tags_file, _kw_angle, _kw_features, _kw_length, _kw_sketch_dimensions, _param_value, _parameter_records, _read_dimensions, _read_relations, _read_segments, _read_sketch, _read_sketch_once, _recover, _recover_attachment_lines, _recover_axis_operands, _recover_dimension_circles, _recover_dimension_lines, _recover_radius_dimensions, _recover_relation_lines, _region_curves, _sketch_unit, _tangent_centres, select_sketch_loops, with_centres, profile_loops, revolve_axes, revolve_axis_options, _loops, _arc_ends, _inside)  # noqa: E402,F401
+from .sketchread import (_BOSS_TYPES, _CUT_TYPES, _DIM_CLASSES, _FACE_REF, _GROUP_HEAD, _HANDLE, _KW_TYPES, _ORIGIN_NAMES, _REL_HEAD, _RESULT, _SEGMENT, _UNITS, _alternative_centres, _attachment_lines, _centres_from_relations, _chain_points, _class_tags, _curves_from_records, _depth, _depth2, _dimension_handles, _dimensioned_circles, _edge_groups, _edge_refs, _end_type, _entities, _fid, _handle_tags_file, _kw_angle, _kw_features, _kw_length, _kw_sketch_dimensions, _param_value, _parameter_records, _read_dimensions, _read_relations, _read_segments, _read_sketch, _read_sketch_once, _recover, _recover_attachment_lines, _recover_axis_operands, _recover_dimension_circles, _recover_dimension_lines, _recover_radius_dimensions, _recover_relation_lines, _region_curves, _sketch_unit, _tangent_centres, select_sketch_loops, with_centres, profile_loops, revolve_axes, revolve_axis_options, _loops, _arc_ends, _inside)  # noqa: E402,F401
 
 
 # the design writer lives in design.py; imported last, after the reader modules it

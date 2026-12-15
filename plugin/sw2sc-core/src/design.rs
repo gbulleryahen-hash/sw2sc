@@ -1342,7 +1342,14 @@ pub fn extrude_feature(f: &Feature, fid: i64, sketch_id: i64, direction: &str, o
     } else if f.through_all {
         json!({"convention": "total_distance", "direction": direction, "distance": "0", "through_all": true})
     } else {
-        json!({"convention": "total_distance", "direction": direction, "distance": repr(round(f.depth_mm.unwrap_or(0.0), 9))})
+        let mut e = json!({"convention": "total_distance", "direction": direction, "distance": repr(round(f.depth_mm.unwrap_or(0.0), 9))});
+        if let Some(d2) = f.depth2_mm.filter(|&v| v != 0.0) {
+            if direction != "symmetric" {
+                // Direction 2, blind: SolidCraft's two-sided extrude, `distance2` the other way
+                e["distance2"] = json!(repr(round(d2, 9)));
+            }
+        }
+        e
     };
     let mut g = json!({"id": fid, "name": f.name, "type": "extrude", "sketch": sketch_id, "suppressed": false,
                        "operation": operation, "profiles": prof, "extent": extent});
@@ -2014,6 +2021,12 @@ pub fn design_tail(name: &str, feats: &[Feature], mut out: Vec<Value>, nid: i64)
             let pname = param_name(g["name"].as_str().unwrap_or(""), "D1");
             params.push(json!({"name": pname, "expr": g["extent"]["distance"].clone(), "model": true, "unit": "mm"}));
             g["extent"]["distance"] = json!(pname);
+        }
+        if g["extent"].get("distance2").is_some_and(|v| !v.is_null()) {
+            // Direction 2's depth: D2@<feature>
+            let pname = param_name(g["name"].as_str().unwrap_or(""), "D2");
+            params.push(json!({"name": pname, "expr": g["extent"]["distance2"].clone(), "model": true, "unit": "mm"}));
+            g["extent"]["distance2"] = json!(pname);
         }
     }
     for f in feats.iter().filter(|f| f.kind == "sheetbase" && written.contains(&f.name)) {

@@ -600,6 +600,13 @@ fn depth(b: &[u8], recs: &[Record], k: usize, end: usize) -> Option<f64> {
     None
 }
 
+/// An extrude's Direction 2 depth: the value of its second length parameter (the first is
+/// `depth`'s), or None when it has only one. Python `_depth2`.
+fn depth2(b: &[u8], recs: &[Record], k: usize, end: usize) -> Option<f64> {
+    let second = recs[k + 1..].iter().take_while(|r| r.offset < end).filter(|r| r.cls == "moLengthParameter_c").nth(1)?;
+    param_value(b, data_start(b, second)).filter(|v| 1e-7 < v.abs() && v.abs() < 100.0)
+}
+
 /// An extrude's `moEndSpec_c` type: the u32 sixteen bytes into the object. The fixed object
 /// prefix and small enum reject drifted records that only carry the estimated class tag.
 fn end_type(b: &[u8], recs: &[Record], k: usize, end: usize) -> Option<u32> {
@@ -792,8 +799,12 @@ pub fn read(sw: &SwFile) -> Option<Vec<Feature>> {
                 f.kind = "tbd".into();
                 f.reason = "thin extrude's depth or thickness not read".into();
             }
-        } else if cls == BOSS || cls == CUT || cls == "moCut_c" {
-            f = Feature::new(if cls == BOSS { "boss" } else { "cut" }, nm, r.offset, cls);
+        } else if cls == BOSS || cls == CUT || cls == "moCut_c" || cls == "moBoss_c" {
+            // moBoss_c: an extrusion filed under its own class rather than moExtrusion_c (a part
+            // from a GitHub issue carries its last boss so, KeyWords naming it <Extrusion>):
+            // decoded as the boss it is, as the Python reader has done since 0.19.0
+            let is_boss = cls == BOSS || cls == "moBoss_c";
+            f = Feature::new(if is_boss { "boss" } else { "cut" }, nm, r.offset, cls);
             f.profile = last_name;
             f.end_type = end_type(b, &recs, k.unwrap(), end).map(|t| t as i32);
             f.mid_plane = f.end_type == Some(6);
@@ -820,12 +831,25 @@ pub fn read(sw: &SwFile) -> Option<Vec<Feature>> {
                 f.mid_plane = true;
                 f.depth_mm = None;
             }
-            // a thin extrude kept under the plain class (older files): KeyWords gives its wall as D5
+            // a thin extrude kept under the plain class: KeyWords gives its wall as D5 (older files'
+            // thin bosses, and a thin cut, moICE_c, in current ones). D5 decides, not the name:
+            // names are localised. Python's reader does the same.
             let re = Regex::new(&format!(r#"(?s)<Extrusion ([^>]*Name="{}"[^>/]*)>(.*?)</Extrusion>"#, regex::escape(&escape(nm)))).unwrap();
             if let Some(c) = re.captures(&kw) {
-                if let Some(d5) = kw_dims(&c[2]).into_iter().find(|d| d.0 == "D5") {
-                    if nm.contains("Thin") || c[1].contains("Thin") {
-                        f.thin_mm = kw_length(Some(&d5.1), b, r.offset, end, &mut unit);
+                let dims = kw_dims(&c[2]);
+                if let Some(d5) = dims.iter().find(|d| d.0 == "D5") {
+                    f.thin_mm = kw_length(Some(&d5.1), b, r.offset, end, &mut unit);
+                }
+                // Direction 2, blind: a second length parameter after the first, agreeing with
+                // KeyWords' D2 (Python's reader has the same rule)
+                if let Some(d2) = dims.iter().find(|d| d.0 == "D2") {
+                    if f.depth_mm.is_some_and(|v| v != 0.0) && !f.mid_plane && f.thin_mm.is_none_or(|v| v == 0.0) {
+                        let kw2 = kw_length(Some(&d2.1), b, r.offset, end, &mut unit).filter(|&mm| mm != 0.0);
+                        if let (Some(kw2), Some(rec2)) = (kw2, depth2(b, &recs, k.unwrap(), end)) {
+                            if (rec2 * 1000.0 - kw2).abs() <= 1e-6 * kw2.max(1.0) {
+                                f.depth2_mm = Some(rec2 * 1000.0);
+                            }
+                        }
                     }
                 }
             }
